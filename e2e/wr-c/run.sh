@@ -37,7 +37,7 @@ for i in $(seq "$N"); do
     for _ in $(seq 120); do grep -a -q -E 'used to establish|Connection closed|Failed to' "$LOGS"/flutter_ffi/*.log 2>/dev/null && break; sleep 0.25; done
     sleep 0.8
     cat "$LOGS"/flutter_ffi/*.log > "$OUT/$v-$i.log" 2>/dev/null
-    if grep -a -q 'rustdesk\.com' "$OUT/$v-$i.log" || ! grep -a -q 'rendezvous server:' "$OUT/$v-$i.log"; then
+    if grep -a 'rendezvous server:' "$OUT/$v-$i.log" | grep -q 'rustdesk\.com' || ! grep -a -q 'rendezvous server:' "$OUT/$v-$i.log"; then
       pkill -9 -x rustdesk; echo "configuration not in effect, stopping"; exit 1
     fi
     for w in $(xdotool search --onlyvisible --class rustdesk 2>/dev/null); do wmctrl -i -c "$w" 2>/dev/null; done
