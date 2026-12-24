@@ -1,0 +1,75 @@
+# Throwaway: a Linux controller on a runner connects to a host behind a temporary server. The server's address and key
+# arrive encrypted and the logs leave encrypted. Nothing is signed or published.
+name: wr-c run
+
+on:
+  push:
+    branches: [e2e/wr-c-runner]
+    paths: [e2e/wr-c/RUN]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  run:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/wr-c
+
+      - name: Key for the secret
+        run: bash e2e/wr-c/secret.sh keygen "$RUNNER_TEMP/s"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pubkey
+          path: ${{ runner.temp }}/s/pub.pem
+          retention-days: 1
+
+      - name: Runtime
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends libgtk-3-dev libxdo-dev libpulse-dev libasound2-dev libgstreamer1.0-dev \
+            libgstreamer-plugins-base1.0-dev libva-dev libvdpau-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxfixes-dev \
+            libxrandr-dev libxtst-dev libvpx-dev libyuv-dev libopus-dev libaom-dev libpam0g-dev libdbus-1-dev \
+            xvfb x11-utils xdotool openbox dbus-x11 libgl1-mesa-dri wmctrl libegl1 libgles2 > /dev/null
+
+      - name: Builds
+        run: |
+          gh run download 51287508827 -R "$GITHUB_REPOSITORY" -n rustdesk-1.5.5-x86_64.deb -D "$RUNNER_TEMP/deb"
+          L=$(sed -n 2p e2e/wr-c/RUN)
+          [ -z "$L" ] || gh run download "$L" -R "$GITHUB_REPOSITORY" -n lib-p921 -D "$RUNNER_TEMP/lib"
+          ls "$RUNNER_TEMP/deb" "$RUNNER_TEMP/lib" 2>/dev/null | wc -l
+
+      - name: Wait for the secret
+        run: |
+          bash e2e/wr-c/secret.sh wait "$RUNNER_TEMP/s"
+          while IFS= read -r l; do [ -n "$l" ] && echo "::add-mask::$l"; done < "$RUNNER_TEMP/s/secret.txt"
+          cut -d: -f1 "$RUNNER_TEMP/s/secret.txt" | head -2 | while IFS= read -r l; do [ -n "$l" ] && echo "::add-mask::$l"; done
+
+      - name: Sessions
+        run: bash e2e/wr-c/run.sh "$RUNNER_TEMP/s/secret.txt" "$RUNNER_TEMP/deb/rustdesk-1.5.5-x86_64.deb" "$RUNNER_TEMP/lib" "$RUNNER_TEMP/out" "$(sed -n 3p e2e/wr-c/RUN)"
+
+      - name: Seal
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          bash e2e/wr-c/secret.sh seal "$RUNNER_TEMP/out" "$RUNNER_TEMP/sealed"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: results
+          path: ${{ runner.temp }}/sealed
+          retention-days: 1
