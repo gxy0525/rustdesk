@@ -1,0 +1,35 @@
+# Throwaway: second round of the SCTP test fix on three systems. Deleted with its branch.
+name: wr-d sctp tests 2
+
+on:
+  push:
+    branches: [e2e/wr-d-runner]
+    paths: [e2e/wr-d/RUN2]
+
+permissions:
+  contents: read
+
+jobs:
+  sctp:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            name: windows
+          - os: ubuntu-24.04
+            name: linux
+          - os: macos-15
+            name: macos
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          sparse-checkout: e2e/wr-d
+          path: rd
+      - name: Run
+        run: bash rd/e2e/wr-d/run2.sh ${{ matrix.name }}
