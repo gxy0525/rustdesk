@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        v: [knob, p978]
+        v: [p921]
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -48,13 +48,20 @@ jobs:
         run: |
           set -euo pipefail
           python3 e2e/wr-c/knob.py
-          if [ "${{ matrix.v }}" = p978 ]; then
+          if [ "${{ matrix.v }}" != knob ]; then
             git clone -q https://github.com/rustdesk-org/webrtc "$RUNNER_TEMP/wr"
             cd "$RUNNER_TEMP/wr"
             git checkout -q e4e17990ea8342192d7164d3a8cadc48ef083d5b
             git fetch -q https://github.com/webrtc-rs/webrtc 66fc71e828092029c06f58eefcf27b3ccc196d86
             git -c user.name=e2e -c user.email=e2e@example.invalid cherry-pick FETCH_HEAD
-            git log --oneline -2
+            if [ "${{ matrix.v }}" = p921 ]; then
+              git fetch -q https://github.com/webrtc-rs/webrtc 64183cc31e5ba34c1ad4053be7d56a40884ce74b
+              git -c user.name=e2e -c user.email=e2e@example.invalid cherry-pick FETCH_HEAD || {
+                git checkout --theirs dtls/src/conn/conn_test.rs && git add dtls/src/conn/conn_test.rs
+                git -c user.name=e2e -c user.email=e2e@example.invalid -c core.editor=true cherry-pick --continue
+              }
+            fi
+            git log --oneline -3
             cd "$GITHUB_WORKSPACE"
             for kv in webrtc:webrtc webrtc-util:util webrtc-sctp:sctp; do
               sed -i -E "s#^${kv%%:*} = \{ git = \"https://github.com/rustdesk-org/webrtc\", rev = \"[0-9a-f]+\" \}#${kv%%:*} = { path = \"$RUNNER_TEMP/wr/${kv##*:}\" }#" Cargo.toml
@@ -68,10 +75,10 @@ jobs:
           mkdir -p "$RUNNER_TEMP/pc"
           printf 'prefix=/usr\nlibdir=${prefix}/lib/x86_64-linux-gnu\nincludedir=${prefix}/include\nName: libyuv\nDescription: libyuv\nVersion: 0\nLibs: -L${libdir} -lyuv\nCflags: -I${includedir}\n' > "$RUNNER_TEMP/pc/libyuv.pc"
           export PKG_CONFIG_PATH="$RUNNER_TEMP/pc" CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_INCREMENTAL=0
-          locked=--locked; [ "${{ matrix.v }}" = p978 ] && locked=
+          locked=--locked; [ "${{ matrix.v }}" != knob ] && locked=
           cargo +1.75 build $locked --lib --release --features flutter,unix-file-copy-paste,linux-pkg-config 2>&1 | grep -v "^\s*Compiling\|Downloaded\|Downloading" | tail -40
           ls -la target/release/liblibrustdesk.so
-          [ "${{ matrix.v }}" = p978 ] && grep -A2 '^name = "webrtc-ice"' Cargo.lock || true
+          [ "${{ matrix.v }}" != knob ] && grep -A2 '^name = "webrtc-ice"' Cargo.lock || true
 
       - name: Seal
         run: |
