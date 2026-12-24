@@ -15,7 +15,8 @@ open(CFG + '/RustDesk2.toml', 'w').write(
     "key = '%s'\nenable-lan-discovery = 'N'\nenable-check-update = 'N'\n" % (IP, IP, KEY))
 open(CFG + '/RustDesk_local.toml', 'w').write(
     "[options]\nenable-webrtc = 'Y'\nenable-udp-punch = 'N'\nenable-ipv6-punch = 'N'\nenable-tcp-punch = 'N'\n")
-ENV = dict(os.environ, HOME=HOME, DISPLAY=os.environ.get('XDISP', ':99'), LIBGL_ALWAYS_SOFTWARE='1')
+# XDG_CONFIG_HOME outranks HOME where it is set, so name both: the client must read the config written above.
+ENV = dict(os.environ, HOME=HOME, XDG_CONFIG_HOME=HOME + '/.config', XDG_DATA_HOME=HOME + '/.local/share', DISPLAY=os.environ.get('XDISP', ':99'), LIBGL_ALWAYS_SOFTWARE='1')
 DEV = os.environ.get('DEV') or subprocess.run("ip -4 route get 1.1.1.1 | sed -n 's/.* dev \\([^ ]*\\).*/\\1/p'", shell=True, capture_output=True, text=True).stdout.strip()
 def tx(): return int(open('/sys/class/net/%s/statistics/tx_bytes' % DEV).read())
 def sh(c): return subprocess.run(c, shell=True, env=ENV, capture_output=True, text=True).stdout
@@ -38,7 +39,7 @@ def transfer(tag, app, hid, direction, extra_env):
     tx0 = tx(); start = time.time(); first = done = idle = None; win = [(start, tx0)]; peak = 0; ok = False
     p = subprocess.Popen(['%s/app-%s/usr/share/rustdesk/rustdesk' % (W, app), '--file-transfer', hid, '--password', PW], env=env, stdout=out, stderr=subprocess.STDOUT, cwd=HOME)
     size = MB << 20
-    while time.time() - start < 300:
+    while time.time() - start < 150:
         now = time.time()
         if direction == 'down':
             if first is None and (os.path.exists(dst + '.download') or os.path.exists(dst)): first = now
@@ -89,7 +90,8 @@ if os.environ.get('PLAN') == 'test':
     sys.exit(0)
 probe('start')
 for i in range(1, ROUNDS + 1):
-    transfer('d-r155-%d' % i, 'r155', ID_REL, 'down', {})
+    r = transfer('d-r155-%d' % i, 'r155', ID_REL, 'down', {})
+    if i == 1 and not r['done']: sys.exit('the first transfer did not finish')
     transfer('d-w8192-%d' % i, 'w', ID_REL, 'down', W8)
     transfer('d-w64-%d' % i, 'w', ID_REL, 'down', {})
     transfer('u-rel-%d' % i, 'r155', ID_REL, 'up', {})
