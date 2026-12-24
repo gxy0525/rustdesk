@@ -1,0 +1,35 @@
+# Throwaway: runs the commands of the WebRTC fork's own CI workflow on its patches branch. Deleted with its branch.
+name: wr-d fork ci dry run
+
+on:
+  push:
+    branches: [e2e/wr-d-runner]
+    paths: [e2e/wr-d/CI]
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            name: windows
+          - os: ubuntu-24.04
+            name: linux
+          - os: macos-15
+            name: macos
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          sparse-checkout: e2e/wr-d
+          path: rd
+      - name: Run
+        run: bash rd/e2e/wr-d/ci.sh ${{ matrix.name }}
