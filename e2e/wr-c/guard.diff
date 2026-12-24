@@ -1,0 +1,17 @@
+diff --git a/ice/src/agent/agent_internal.rs b/ice/src/agent/agent_internal.rs
+index 7e345b0b..e7921833 100644
+--- a/ice/src/agent/agent_internal.rs
++++ b/ice/src/agent/agent_internal.rs
+@@ -706,7 +706,11 @@ impl AgentInternal {
+         if let Some(cands) = remote_candidates.get(&network_type) {
+             for c in cands {
+                 if c.address() == ip && c.port() == port {
+-                    if c.candidate_type() != CandidateType::PeerReflexive {
++                    // Only the controlling agent waits on a candidate's type before nominating. The controlled
++                    // agent keeps a pending nomination on the pair a request named, so it keeps the first match.
++                    if c.candidate_type() != CandidateType::PeerReflexive
++                        || !self.is_controlling.load(Ordering::SeqCst)
++                    {
+                         return Some(c.clone());
+                     }
+                     peer_reflexive.get_or_insert_with(|| c.clone());
