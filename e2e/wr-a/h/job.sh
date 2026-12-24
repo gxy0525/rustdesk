@@ -4,6 +4,7 @@ set -uo pipefail
 JOB=$1; S=$2; W=$3; OUT=$4; HERE=$(cd "$(dirname "$0")" && pwd)
 D=$HOME/rd-wr-replay; mkdir -p $D/e2e $D/run $D/data $OUT; chmod 777 $D/run
 cp -r $HERE/. $D/e2e/; chmod +x $D/e2e/*.sh $D/e2e/loginctl
+cp -f $HERE/p.sh $D/p.sh; chmod +x $D/p.sh
 (umask 077; printf '%s:43116\n%s:43117\n' "$(sed -n 1p $S)" "$(sed -n 1p $S)" > $D/e2e/remote; sed -n 2p $S > $D/e2e/remote.key)
 rm -rf $D/app-r155 $D/app-w; cp -a $W/app-r155 $D/app-r155; cp -a $W/app-w $D/app-w
 . $D/e2e/env.sh
