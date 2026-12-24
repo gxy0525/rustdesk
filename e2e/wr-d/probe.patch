@@ -1,0 +1,161 @@
+diff --git a/sctp/examples/lossprobe.rs b/sctp/examples/lossprobe.rs
+index 948b4326..a141841b 100644
+--- a/sctp/examples/lossprobe.rs
++++ b/sctp/examples/lossprobe.rs
+@@ -805,6 +805,19 @@ fn pct(sorted: &[Duration], p: f64) -> f64 {
+ 
+ #[tokio::main(flavor = "multi_thread", worker_threads = 4)]
+ async fn main() {
++    // EXPERIMENT ONLY: WR_HIRES=1 asks Windows for a 1 ms timer for this process.
++    #[cfg(windows)]
++    {
++        #[link(name = "winmm")]
++        extern "system" {
++            fn timeBeginPeriod(period: u32) -> u32;
++        }
++        if std::env::var("WR_HIRES").as_deref() == Ok("1") {
++            unsafe {
++                timeBeginPeriod(1);
++            }
++        }
++    }
+     let _ = env_logger::Builder::from_default_env()
+         .format_timestamp_micros()
+         .try_init();
+diff --git a/sctp/src/association/association_test.rs b/sctp/src/association/association_test.rs
+index 36ad726c..7cff0ba9 100644
+--- a/sctp/src/association/association_test.rs
++++ b/sctp/src/association/association_test.rs
+@@ -16,6 +16,69 @@ use super::*;
+ use crate::chunk::chunk_selective_ack::GapAckBlock;
+ use crate::stream::*;
+ 
++// PROBE (not part of any fix): with WR_HIRES=1 on Windows, ask for a 1 ms timer for this process.
++#[cfg(windows)]
++fn probe_hires_timer() {
++    #[link(name = "winmm")]
++    extern "system" {
++        fn timeBeginPeriod(period: u32) -> u32;
++    }
++    static ONCE: std::sync::Once = std::sync::Once::new();
++    ONCE.call_once(|| {
++        if std::env::var("WR_HIRES").as_deref() == Ok("1") {
++            unsafe {
++                timeBeginPeriod(1);
++            }
++        }
++    });
++}
++#[cfg(not(windows))]
++fn probe_hires_timer() {}
++
++// PROBE: what the sleeps these tests are built on really take here.
++#[tokio::test]
++async fn zz_probe_sleep_granularity() {
++    probe_hires_timer();
++    for (label, d) in [
++        ("sleep(10us)", Duration::from_micros(10)),
++        ("sleep(1ms)", Duration::from_millis(1)),
++        ("sleep(100ms)", Duration::from_millis(100)),
++    ] {
++        let n = if d >= Duration::from_millis(100) { 20 } else { 200 };
++        let mut v = Vec::with_capacity(n);
++        for _ in 0..n {
++            let t = std::time::Instant::now();
++            tokio::time::sleep(d).await;
++            v.push(t.elapsed().as_micros());
++        }
++        v.sort_unstable();
++        println!(
++            "PROBE {label}: min {} median {} p90 {} max {} us (n={n}, hires={})",
++            v[0],
++            v[n / 2],
++            v[n * 9 / 10],
++            v[n - 1],
++            std::env::var("WR_HIRES").unwrap_or_default()
++        );
++    }
++    // The spawn_blocking round trip the write loop makes for every packet.
++    let n = 200;
++    let mut v = Vec::with_capacity(n);
++    for _ in 0..n {
++        let t = std::time::Instant::now();
++        let _ = tokio::task::spawn_blocking(|| 1).await;
++        v.push(t.elapsed().as_micros());
++    }
++    v.sort_unstable();
++    println!(
++        "PROBE spawn_blocking round trip: min {} median {} p90 {} max {} us (n={n})",
++        v[0],
++        v[n / 2],
++        v[n * 9 / 10],
++        v[n - 1]
++    );
++}
++
+ async fn create_new_association_pair(
+     br: &Arc<Bridge>,
+     ca: Arc<dyn Conn + Send + Sync>,
+@@ -23,6 +86,7 @@ async fn create_new_association_pair(
+     ack_mode: AckMode,
+     recv_buf_size: u32,
+ ) -> Result<(Association, Association)> {
++    probe_hires_timer();
+     let (handshake0ch_tx, mut handshake0ch_rx) = mpsc::channel(1);
+     let (handshake1ch_tx, mut handshake1ch_rx) = mpsc::channel(1);
+     let (closed_tx, mut closed_rx0) = broadcast::channel::<()>(1);
+diff --git a/sctp/src/timer/ack_timer.rs b/sctp/src/timer/ack_timer.rs
+index 9a3d8074..29750f30 100644
+--- a/sctp/src/timer/ack_timer.rs
++++ b/sctp/src/timer/ack_timer.rs
+@@ -42,7 +42,7 @@ impl<T: 'static + AckTimerObserver + Send> AckTimer<T> {
+         let timeout_observer = self.timeout_observer.clone();
+ 
+         tokio::spawn(async move {
+-            let timer = tokio::time::sleep(interval);
++            let timer = tokio::time::sleep(super::coarse(interval));
+             tokio::pin!(timer);
+ 
+             tokio::select! {
+diff --git a/sctp/src/timer/mod.rs b/sctp/src/timer/mod.rs
+index 82224626..1eb7894e 100644
+--- a/sctp/src/timer/mod.rs
++++ b/sctp/src/timer/mod.rs
+@@ -3,3 +3,24 @@ mod timer_test;
+ 
+ pub(crate) mod ack_timer;
+ pub(crate) mod rtx_timer;
++
++/// EXPERIMENT ONLY (not part of any fix): with WR_COARSE_US=15625 a timer ends on the first
++/// multiple of that period at or after its deadline, as a wait does on Windows' default clock tick.
++pub(crate) fn coarse(d: std::time::Duration) -> std::time::Duration {
++    use std::sync::OnceLock;
++    static Q: OnceLock<u64> = OnceLock::new();
++    static EPOCH: OnceLock<std::time::Instant> = OnceLock::new();
++    let q = *Q.get_or_init(|| {
++        std::env::var("WR_COARSE_US")
++            .ok()
++            .and_then(|v| v.parse().ok())
++            .unwrap_or(0)
++    });
++    if q == 0 {
++        return d;
++    }
++    let now = EPOCH.get_or_init(std::time::Instant::now).elapsed().as_micros() as u64;
++    let due = now + d.as_micros() as u64;
++    let aligned = (due + q - 1) / q * q;
++    std::time::Duration::from_micros(aligned - now)
++}
+diff --git a/sctp/src/timer/rtx_timer.rs b/sctp/src/timer/rtx_timer.rs
+index 91628c74..b8cc1711 100644
+--- a/sctp/src/timer/rtx_timer.rs
++++ b/sctp/src/timer/rtx_timer.rs
+@@ -225,7 +225,7 @@ impl<T: 'static + RtxTimerObserver + Send> RtxTimer<T> {
+ 
+             loop {
+                 let interval = calculate_next_timeout(rto, n_rtos);
+-                let timer = tokio::time::sleep(Duration::from_millis(interval));
++                let timer = tokio::time::sleep(super::coarse(Duration::from_millis(interval)));
+                 tokio::pin!(timer);
+ 
+                 tokio::select! {
