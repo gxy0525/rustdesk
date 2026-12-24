@@ -1,0 +1,71 @@
+# Throwaway: the released 1.5.5 controller on a Windows runner connects to a host behind a temporary server. The server's
+# address and key arrive encrypted and the logs leave encrypted. Nothing is signed or published.
+name: wr-c win
+
+on:
+  push:
+    branches: [e2e/wr-c-runner]
+    paths: [e2e/wr-c/RUNWIN]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  OLD_MSI: https://github.com/rustdesk/rustdesk/releases/download/1.5.5/rustdesk-1.5.5-x86_64.msi
+  OLD_MSI_SHA256: ce62a2b8a9071c295eb7a8661854005caeca502a27d99fee377ebc5e775efa8b
+
+jobs:
+  win:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/wr-c
+
+      - name: Key for the secret
+        run: bash e2e/wr-c/secret.sh keygen "$(cygpath -u "$RUNNER_TEMP")/s"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pubkey
+          path: ${{ runner.temp }}/s/pub.pem
+          retention-days: 1
+
+      - name: Release package
+        run: |
+          T="$(cygpath -u "$RUNNER_TEMP")"
+          curl -fsSL -o "$T/old.msi" "$OLD_MSI"
+          echo "$OLD_MSI_SHA256  $T/old.msi" | sha256sum -c -
+
+      - name: Wait for the secret
+        run: |
+          S="$(cygpath -u "$RUNNER_TEMP")/s"
+          bash e2e/wr-c/secret.sh wait "$S"
+          while IFS= read -r l; do l=$(printf %s "$l" | tr -d '\r'); [ -n "$l" ] && echo "::add-mask::$l"; done < "$S/secret.txt"
+          cut -d: -f1 "$S/secret.txt" | head -2 | while IFS= read -r l; do l=$(printf %s "$l" | tr -d '\r'); [ -n "$l" ] && echo "::add-mask::$l"; done
+
+      - name: Sessions
+        run: |
+          T="$(cygpath -u "$RUNNER_TEMP")"
+          bash e2e/wr-c/win.sh "$T/s/secret.txt" "$T/old.msi" "$T/out" "$(sed -n 2p e2e/wr-c/RUNWIN | tr -d '\r')"
+
+      - name: Seal
+        if: always()
+        run: |
+          T="$(cygpath -u "$RUNNER_TEMP")"
+          mkdir -p "$T/out"
+          bash e2e/wr-c/secret.sh seal "$T/out" "$T/sealed"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: results
+          path: ${{ runner.temp }}/sealed
+          retention-days: 1
