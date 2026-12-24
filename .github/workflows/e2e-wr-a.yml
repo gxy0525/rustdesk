@@ -20,19 +20,30 @@ env:
   OLD_DEB_SHA256: 351ad84e10042e061170287ef5332c9fd8d2c8a41596441ea1fefbc452f4f26f
 
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      m: ${{ steps.m.outputs.m }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - id: m
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          n = dict(wan=0, core1=1, core2=2, sizes=3, count=4, sess=5)
+          jobs = open('e2e/wr-a/RUN').read().split('\n')[4].split()
+          print('m=' + json.dumps(dict(include=[dict(job=j, n=n[j]) for j in jobs])))
+          PY
+
   t:
     name: ${{ matrix.job }}
-    if: ${{ contains(github.event.head_commit.message, format('[{0}]', matrix.job)) || contains(github.event.head_commit.message, '[all]') }}
+    needs: plan
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { job: wan, n: 0 }
-          - { job: core1, n: 1 }
-          - { job: core2, n: 2 }
-          - { job: sizes, n: 3 }
-          - { job: count, n: 4 }
-          - { job: sess, n: 5 }
+      matrix: ${{ fromJSON(needs.plan.outputs.m) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 80
     steps:
@@ -79,7 +90,7 @@ jobs:
         run: |
           set -euo pipefail
           W="$RUNNER_TEMP/w"; S="$RUNNER_TEMP/s/secret.txt"
-          curl -fsS -m 900 -o "$W/app-w.tgz" "http://$(sed -n 1p "$S"):43118/$(sed -n 8p "$S")/app-w.tgz" 2> /dev/null || { echo "download failed"; exit 1; }
+          python3 e2e/wr-a/ufetch.py "$(sed -n 1p "$S")" 43114 "$(sed -n 7p "$S")" "$W/app-w.tgz"
           echo "$(head -1 e2e/wr-a/app-w.sha256)  $W/app-w.tgz" | sha256sum -c -
           mkdir -p "$W/app-w"; tar -xzf "$W/app-w.tgz" -C "$W/app-w"
           test -x "$W/app-w/usr/share/rustdesk/rustdesk"
